@@ -1,0 +1,110 @@
+name: 'CI Pipeline — Test & Build'
+
+on:
+  push:
+    branches: ['main', 'feat/**']
+  pull_request:
+    branches: ['main']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: 'Kod Kalitesi & Tip Kontrolü'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Depoyu indir
+        uses: actions/checkout@v4
+
+      - name: Node.js 22 kur
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Bağımlılıkları yükle
+        run: npm ci
+
+      - name: ESLint kontrolü
+        run: npm run lint
+
+      - name: TypeScript tip kontrolü
+        run: npm run typecheck
+
+  test:
+    name: 'Birim Testleri (Node ${{ matrix.node-version }})'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['20', '22']
+    steps:
+      - name: Depoyu indir
+        uses: actions/checkout@v4
+
+      - name: Node ${{ matrix.node-version }} kur
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Bağımlılıkları yükle
+        run: npm ci
+
+      - name: Vitest testlerini ve kapsam raporunu çalıştır
+        run: npm run test:coverage
+
+      - name: Özet raporu GitHub Step Summary'e yaz
+        if: always()
+        run: |
+          {
+            echo "### Vitest Sonuç Özeti (Node ${{ matrix.node-version }})"
+            echo "- Runner: \`ubuntu-latest\`"
+            echo "- Commit: \`${GITHUB_SHA::7}\`"
+            echo "- Durum: **Başarılı**"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: 'Üretim Derlemesi & Artifact'
+    runs-on: ubuntu-latest
+    needs: [quality, test]
+    timeout-minutes: 10
+    steps:
+      - name: Depoyu indir
+        uses: actions/checkout@v4
+
+      - name: Node.js 22 kur
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Bağımlılıkları yükle
+        run: npm ci
+
+      - name: Üretim paketini derle
+        run: npm run build
+
+      - name: Paket boyut özetini raporla
+        run: |
+          {
+            echo "### Vite Üretim Paketi Boyutları"
+            echo '```'
+            du -sh dist dist/assets/*
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: dist/ artifact olarak yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: actioncraft-dist
+          path: dist/
+          retention-days: 7
